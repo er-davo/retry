@@ -2,7 +2,6 @@ package retry
 
 import (
 	"context"
-	"fmt"
 	"time"
 )
 
@@ -59,6 +58,11 @@ func New(opts ...RetryOption) Retrier {
 		opt(r)
 	}
 
+	// Negative values are invalid; treat them as a single attempt.
+	if r.maxAttempts < 0 {
+		r.maxAttempts = 1
+	}
+
 	return r
 }
 
@@ -69,15 +73,15 @@ func New(opts ...RetryOption) Retrier {
 //   - retries while attempts remain (or indefinitely if maxAttempts == 0)
 //   - applies the configured backoff between attempts
 //   - stops early if an error is deemed non-retryable
+//   - does not wait for backoff after the final failed attempt
 func (r retrier) Do(ctx context.Context, f AttemptFunc) error {
-	var err error
-
-	for attempt := 0; r.maxAttempts == 0 || attempt < r.maxAttempts; attempt++ {
+	for attempt := 0; ; attempt++ {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
 
-		if err = f(attempt); err == nil {
+		err := f(attempt)
+		if err == nil {
 			return nil
 		}
 
@@ -85,14 +89,21 @@ func (r retrier) Do(ctx context.Context, f AttemptFunc) error {
 			return newUnretryableError(err)
 		}
 
+		if r.maxAttempts > 0 && attempt+1 >= r.maxAttempts {
+			return &ExhaustedError{
+				Attempts: attempt + 1,
+				LastErr:  err,
+			}
+		}
+
+		timer := time.NewTimer(r.backoff.Next(attempt))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return ctx.Err()
-		case <-time.After(r.backoff.Next(attempt)):
+		case <-timer.C:
 		}
 	}
-
-	return fmt.Errorf("all attempts failed: %w", err)
 }
 
 // defaultAttempts returns the default maximum number of retry attempts.
@@ -117,8 +128,9 @@ func defaultIsRetryableFunc() IsRetryableFunc {
 	}
 }
 
-// WithMaxAttempts sets the maximum number of retry attempts.
-// A value of 0 means unlimited retries.
+// WithMaxAttempts sets the maximum total number of attempts, including the
+// initial one. A value of 0 means unlimited attempts until the context is
+// canceled. Negative values are treated as 1 attempt.
 func WithMaxAttempts(maxAttempts int) RetryOption {
 	return func(r *retrier) {
 		r.maxAttempts = maxAttempts

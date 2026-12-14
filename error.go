@@ -5,6 +5,25 @@ import (
 	"fmt"
 )
 
+// ErrExhausted is a sentinel error reported when all retry attempts fail.
+var ErrExhausted = errors.New("retry attempts exhausted")
+
+// ExhaustedError reports that all configured attempts failed.
+// The last attempt error is preserved and can be accessed with errors.Is,
+// errors.As, or by unwrapping the error.
+type ExhaustedError struct {
+	Attempts int
+	LastErr  error
+}
+
+func (e *ExhaustedError) Error() string {
+	return fmt.Sprintf("all attempts failed after %d attempts: %v", e.Attempts, e.LastErr)
+}
+
+func (e *ExhaustedError) Unwrap() error { return e.LastErr }
+
+func (e *ExhaustedError) Is(target error) bool { return target == ErrExhausted }
+
 // IsUnretryable reports whether the error is marked as unretryable.
 func IsUnretryable(err error) bool {
 	var e *UnretryableError

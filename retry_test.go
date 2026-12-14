@@ -3,6 +3,7 @@ package retry
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,25 @@ var (
 	errAlwaysFail = errors.New("always fail")
 	errCustom     = errors.New("custom error")
 )
+
+type countingBackoff struct {
+	mu    sync.Mutex
+	delay time.Duration
+	calls []int
+}
+
+func (b *countingBackoff) Next(attempt int) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, attempt)
+	return b.delay
+}
+
+func (b *countingBackoff) attempts() []int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]int(nil), b.calls...)
+}
 
 func TestRetrier_Do(t *testing.T) {
 	tests := []struct {
@@ -55,7 +75,7 @@ func TestRetrier_Do(t *testing.T) {
 				return errAlwaysFail
 			},
 			ctx:        context.Background,
-			wantErrMsg: "all attempts failed: always fail",
+			wantErrMsg: "all attempts failed after 3 attempts: always fail",
 			wantCalls:  3,
 		},
 		{
@@ -91,7 +111,8 @@ func TestRetrier_Do(t *testing.T) {
 				return errAlwaysFail
 			},
 			ctx: func() context.Context {
-				ctx, _ := context.WithTimeout(context.Background(), 50*time.Millisecond)
+				ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+				t.Cleanup(cancel)
 				return ctx
 			},
 			wantErr: context.DeadlineExceeded,
@@ -137,4 +158,93 @@ func TestRetrier_Do(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRetrier_Do_ExhaustedError(t *testing.T) {
+	err := New(
+		WithMaxAttempts(3),
+		WithBackoff(FixedBackoff{Interval: 0}),
+	).Do(context.Background(), func(int) error {
+		return errAlwaysFail
+	})
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrExhausted)
+	assert.ErrorIs(t, err, errAlwaysFail)
+
+	var exhausted *ExhaustedError
+	require.ErrorAs(t, err, &exhausted)
+	assert.Equal(t, 3, exhausted.Attempts)
+	assert.ErrorIs(t, exhausted.LastErr, errAlwaysFail)
+}
+
+func TestRetrier_Do_NoBackoffAfterFinalAttempt(t *testing.T) {
+	tests := []struct {
+		name         string
+		maxAttempts  int
+		wantCalls    int
+		wantBackoffs int
+	}{
+		{name: "single attempt", maxAttempts: 1, wantCalls: 1, wantBackoffs: 0},
+		{name: "three attempts", maxAttempts: 3, wantCalls: 3, wantBackoffs: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			backoff := &countingBackoff{delay: 0}
+			calls := 0
+
+			err := New(
+				WithMaxAttempts(tt.maxAttempts),
+				WithBackoff(backoff),
+			).Do(context.Background(), func(int) error {
+				calls++
+				return errAlwaysFail
+			})
+
+			require.Error(t, err)
+			assert.ErrorIs(t, err, ErrExhausted)
+			assert.Equal(t, tt.wantCalls, calls)
+			var wantAttempts []int
+			for i := 0; i < tt.wantBackoffs; i++ {
+				wantAttempts = append(wantAttempts, i)
+			}
+			assert.Equal(t, wantAttempts, backoff.attempts())
+		})
+	}
+}
+
+func TestRetrier_Do_NegativeMaxAttempts(t *testing.T) {
+	backoff := &countingBackoff{}
+	calls := 0
+
+	err := New(
+		WithMaxAttempts(-5),
+		WithBackoff(backoff),
+	).Do(context.Background(), func(int) error {
+		calls++
+		return errAlwaysFail
+	})
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrExhausted)
+	assert.Equal(t, 1, calls)
+	assert.Empty(t, backoff.attempts())
+}
+
+func TestRetrier_Do_ContextCanceledDuringBackoff(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	calls := 0
+	err := New(
+		WithMaxAttempts(3),
+		WithBackoff(FixedBackoff{Interval: time.Hour}),
+	).Do(ctx, func(int) error {
+		calls++
+		cancel()
+		return errAlwaysFail
+	})
+
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, calls)
 }
