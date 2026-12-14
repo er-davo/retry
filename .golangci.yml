@@ -1,0 +1,18 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - gocritic
+    - misspell
+    - nilerr
+    - unconvert
+    - unparam
+    - revive
+    - whitespace
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
