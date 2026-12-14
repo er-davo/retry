@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const maxDuration = time.Duration(1<<63 - 1)
+
 // Backoff defines a strategy for calculating delay durations
 // between retry attempts.
 type Backoff interface {
@@ -25,8 +27,9 @@ type FixedBackoff struct {
 }
 
 // Next returns a constant delay with optional jitter applied.
+// Negative intervals are treated as zero.
 func (f FixedBackoff) Next(attempt int) time.Duration {
-	return addJitter(f.Interval, f.Jitter)
+	return applyJitter(f.Interval, f.Jitter, 0)
 }
 
 // LinearBackoff increases the delay linearly with each attempt.
@@ -43,12 +46,30 @@ type LinearBackoff struct {
 }
 
 // Next returns a linearly increasing delay with optional max cap and jitter.
+// Negative base, step, max and attempt values are treated as zero (negative
+// max disables the cap). The result never overflows or exceeds Max.
 func (l LinearBackoff) Next(attempt int) time.Duration {
-	d := l.Base + time.Duration(attempt)*l.Step
-	if l.Max > 0 && d > l.Max {
-		return l.Max
+	base := max(l.Base, 0)
+	step := max(l.Step, 0)
+	if attempt < 0 {
+		attempt = 0
 	}
-	return addJitter(d, l.Jitter)
+
+	limit := maxDuration
+	if l.Max > 0 && l.Max < limit {
+		limit = l.Max
+	}
+
+	d := base
+	if step > 0 && attempt > 0 && base < limit {
+		if int64(attempt) > int64(limit-base)/int64(step) {
+			d = limit
+		} else {
+			d = base + time.Duration(attempt)*step
+		}
+	}
+
+	return applyJitter(d, l.Jitter, l.Max)
 }
 
 // ExponentialBackoff increases the delay exponentially with each attempt.
@@ -65,21 +86,70 @@ type ExponentialBackoff struct {
 }
 
 // Next returns an exponentially increasing delay with optional max cap and jitter.
+// Negative base, max and attempt values are treated as zero (negative max
+// disables the cap). Non-positive or NaN factors fall back to 1. The result
+// never overflows or exceeds Max.
 func (e ExponentialBackoff) Next(attempt int) time.Duration {
-	d := float64(e.Base) * math.Pow(e.Factor, float64(attempt))
-	if e.Max > 0 && d > float64(e.Max) {
-		return e.Max
+	base := max(e.Base, 0)
+	factor := e.Factor
+	if math.IsNaN(factor) || factor <= 0 {
+		factor = 1
 	}
-	return addJitter(time.Duration(d), e.Jitter)
+	if attempt < 0 {
+		attempt = 0
+	}
+
+	limit := maxDuration
+	if e.Max > 0 && e.Max < limit {
+		limit = e.Max
+	}
+
+	d := float64(base) * math.Pow(factor, float64(attempt))
+	if math.IsNaN(d) || d < 0 {
+		return applyJitter(0, e.Jitter, e.Max)
+	}
+	if math.IsInf(d, 1) || d >= float64(limit) {
+		return applyJitter(limit, e.Jitter, e.Max)
+	}
+
+	return applyJitter(time.Duration(d), e.Jitter, e.Max)
+}
+
+// applyJitter caps d at maxDelay, applies jitter, and caps it again so the
+// returned duration stays non-negative and never exceeds the configured max.
+func applyJitter(d time.Duration, jitter float64, maxDelay time.Duration) time.Duration {
+	d = clampDuration(d, maxDelay)
+	d = addJitter(d, jitter)
+	return clampDuration(d, maxDelay)
+}
+
+func clampDuration(d, maxDelay time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	if maxDelay > 0 && d > maxDelay {
+		return maxDelay
+	}
+	return d
 }
 
 // addJitter applies random jitter to a duration.
 // Jitter must be in the range (0, 1). Values outside this range
 // disable jitter and return the original duration.
 func addJitter(d time.Duration, jitter float64) time.Duration {
-	if jitter <= 0 || jitter >= 1 {
+	if d <= 0 {
+		return 0
+	}
+	if math.IsNaN(jitter) || jitter <= 0 || jitter >= 1 {
 		return d
 	}
 	delta := (rand.Float64()*2 - 1) * jitter
-	return time.Duration(float64(d) * (1 + delta))
+	value := float64(d) * (1 + delta)
+	if value <= 0 {
+		return 0
+	}
+	if value >= float64(maxDuration) {
+		return maxDuration
+	}
+	return time.Duration(value)
 }
