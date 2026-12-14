@@ -28,7 +28,7 @@ type FixedBackoff struct {
 
 // Next returns a constant delay with optional jitter applied.
 // Negative intervals are treated as zero.
-func (f FixedBackoff) Next(attempt int) time.Duration {
+func (f FixedBackoff) Next(_ int) time.Duration {
 	return applyJitter(f.Interval, f.Jitter, 0)
 }
 

@@ -16,12 +16,15 @@ type ExhaustedError struct {
 	LastErr  error
 }
 
+// Error implements the error interface.
 func (e *ExhaustedError) Error() string {
 	return fmt.Sprintf("all attempts failed after %d attempts: %v", e.Attempts, e.LastErr)
 }
 
+// Unwrap returns the error from the last attempt.
 func (e *ExhaustedError) Unwrap() error { return e.LastErr }
 
+// Is reports whether target is ErrExhausted.
 func (e *ExhaustedError) Is(target error) bool { return target == ErrExhausted }
 
 // IsUnretryable reports whether the error is marked as unretryable.
@@ -55,5 +58,8 @@ func NewUnretryableError(err error) error {
 	return &UnretryableError{err: err}
 }
 
+// Error implements the error interface.
 func (e *UnretryableError) Error() string { return fmt.Sprintf("unretryable error: %v", e.err) }
+
+// Unwrap returns the original non-retryable error.
 func (e *UnretryableError) Unwrap() error { return e.err }

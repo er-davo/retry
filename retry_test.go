@@ -39,7 +39,7 @@ func (b *countingBackoff) attempts() []int {
 func TestRetrier_Do(t *testing.T) {
 	tests := []struct {
 		name       string
-		opts       []RetryOption
+		opts       []Option
 		fn         AttemptFunc
 		ctx        func() context.Context
 		wantErr    error
@@ -48,8 +48,8 @@ func TestRetrier_Do(t *testing.T) {
 	}{
 		{
 			name: "success first try",
-			opts: []RetryOption{WithMaxAttempts(3)},
-			fn: func(attempt int) error {
+			opts: []Option{WithMaxAttempts(3)},
+			fn: func(_ int) error {
 				return nil
 			},
 			ctx:       context.Background,
@@ -58,7 +58,7 @@ func TestRetrier_Do(t *testing.T) {
 		},
 		{
 			name: "success after retries",
-			opts: []RetryOption{WithMaxAttempts(5), WithBackoff(FixedBackoff{Interval: time.Millisecond})},
+			opts: []Option{WithMaxAttempts(5), WithBackoff(FixedBackoff{Interval: time.Millisecond})},
 			fn: func(attempt int) error {
 				if attempt < 2 {
 					return errAlwaysFail
@@ -71,8 +71,8 @@ func TestRetrier_Do(t *testing.T) {
 		},
 		{
 			name: "all attempts failed",
-			opts: []RetryOption{WithMaxAttempts(3), WithBackoff(FixedBackoff{Interval: time.Millisecond})},
-			fn: func(attempt int) error {
+			opts: []Option{WithMaxAttempts(3), WithBackoff(FixedBackoff{Interval: time.Millisecond})},
+			fn: func(_ int) error {
 				return errAlwaysFail
 			},
 			ctx:        context.Background,
@@ -81,11 +81,11 @@ func TestRetrier_Do(t *testing.T) {
 		},
 		{
 			name: "non-retryable error",
-			opts: []RetryOption{
+			opts: []Option{
 				WithMaxAttempts(5),
-				WithIsRetryableFunc(func(err error) bool { return false }),
+				WithIsRetryableFunc(func(_ error) bool { return false }),
 			},
-			fn: func(attempt int) error {
+			fn: func(_ int) error {
 				return errCustom
 			},
 			ctx:        context.Background,
@@ -94,8 +94,8 @@ func TestRetrier_Do(t *testing.T) {
 		},
 		{
 			name: "context canceled",
-			opts: []RetryOption{WithMaxAttempts(5), WithBackoff(FixedBackoff{Interval: time.Millisecond})},
-			fn: func(attempt int) error {
+			opts: []Option{WithMaxAttempts(5), WithBackoff(FixedBackoff{Interval: time.Millisecond})},
+			fn: func(_ int) error {
 				return errAlwaysFail
 			},
 			ctx: func() context.Context {
@@ -107,8 +107,8 @@ func TestRetrier_Do(t *testing.T) {
 		},
 		{
 			name: "context timeout",
-			opts: []RetryOption{WithMaxAttempts(10), WithBackoff(FixedBackoff{Interval: 20 * time.Millisecond})},
-			fn: func(attempt int) error {
+			opts: []Option{WithMaxAttempts(10), WithBackoff(FixedBackoff{Interval: 20 * time.Millisecond})},
+			fn: func(_ int) error {
 				return errAlwaysFail
 			},
 			ctx: func() context.Context {
@@ -120,7 +120,7 @@ func TestRetrier_Do(t *testing.T) {
 		},
 		{
 			name: "infinite attempts until success",
-			opts: []RetryOption{WithMaxAttempts(0), WithBackoff(FixedBackoff{Interval: time.Millisecond})},
+			opts: []Option{WithMaxAttempts(0), WithBackoff(FixedBackoff{Interval: time.Millisecond})},
 			fn: func(attempt int) error {
 				if attempt < 4 {
 					return errAlwaysFail
@@ -145,12 +145,13 @@ func TestRetrier_Do(t *testing.T) {
 			r := New(tt.opts...)
 			err := r.Do(ctx, wrappedFn)
 
-			if tt.wantErr != nil {
+			switch {
+			case tt.wantErr != nil:
 				assert.ErrorIs(t, err, tt.wantErr, "unexpected error")
-			} else if tt.wantErrMsg != "" {
+			case tt.wantErrMsg != "":
 				require.Error(t, err)
 				assert.EqualError(t, err, tt.wantErrMsg)
-			} else {
+			default:
 				assert.NoError(t, err)
 			}
 

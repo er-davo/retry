@@ -8,10 +8,10 @@ import (
 
 func inRange(t *testing.T, got, expected time.Duration, jitter float64) {
 	t.Helper()
-	min := float64(expected) * (1 - jitter)
-	max := float64(expected) * (1 + jitter)
-	if float64(got) < min || float64(got) > max {
-		t.Errorf("got %v, expected within [%v, %v]", got, time.Duration(min), time.Duration(max))
+	lo := float64(expected) * (1 - jitter)
+	hi := float64(expected) * (1 + jitter)
+	if float64(got) < lo || float64(got) > hi {
+		t.Errorf("got %v, expected within [%v, %v]", got, time.Duration(lo), time.Duration(hi))
 	}
 }
 

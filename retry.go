@@ -22,8 +22,8 @@ func NoRetry() Retrier {
 	return noRetrier{}
 }
 
-// RetryOption configures a Retrier.
-type RetryOption func(*retrier)
+// Option configures a Retrier.
+type Option func(*retrier)
 
 // AttemptFunc represents a single retryable operation.
 // The argument is the zero-based attempt number.
@@ -52,7 +52,7 @@ type retrier struct {
 //   - a linear backoff
 //   - a maximum of 3 attempts
 //   - a retryable check that retries on any non-nil error
-func New(opts ...RetryOption) Retrier {
+func New(opts ...Option) Retrier {
 	r := &retrier{
 		backoff:     defaultBackoff(),
 		maxAttempts: defaultAttempts(),
@@ -147,14 +147,14 @@ func defaultIsRetryableFunc() IsRetryableFunc {
 // WithMaxAttempts sets the maximum total number of attempts, including the
 // initial one. A value of 0 means unlimited attempts until the context is
 // canceled. Negative values are treated as 1 attempt.
-func WithMaxAttempts(maxAttempts int) RetryOption {
+func WithMaxAttempts(maxAttempts int) Option {
 	return func(r *retrier) {
 		r.maxAttempts = maxAttempts
 	}
 }
 
 // WithBackoff sets a custom backoff strategy. A nil backoff is ignored.
-func WithBackoff(backoff Backoff) RetryOption {
+func WithBackoff(backoff Backoff) Option {
 	return func(r *retrier) {
 		if backoff != nil {
 			r.backoff = backoff
@@ -165,7 +165,7 @@ func WithBackoff(backoff Backoff) RetryOption {
 // WithIsRetryableFunc sets a custom function to determine
 // whether an error should be retried. A nil function resets the default
 // behavior, which retries on any non-nil error.
-func WithIsRetryableFunc(isRetryable IsRetryableFunc) RetryOption {
+func WithIsRetryableFunc(isRetryable IsRetryableFunc) Option {
 	return func(r *retrier) {
 		if isRetryable == nil {
 			r.isRetryable = defaultIsRetryableFunc()
