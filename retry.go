@@ -98,8 +98,11 @@ func (r retrier) Do(ctx context.Context, f AttemptFunc) error {
 			return nil
 		}
 
+		if IsUnretryable(err) {
+			return err
+		}
 		if r.isRetryable != nil && !r.isRetryable(err) {
-			return newUnretryableError(err)
+			return NewUnretryableError(err)
 		}
 
 		if r.maxAttempts > 0 && attempt+1 >= r.maxAttempts {

@@ -32,17 +32,25 @@ func IsUnretryable(err error) bool {
 
 // UnretryableError marks an error as non-retryable.
 //
-// When this error is returned (or wrapped), the retry mechanism
-// should stop immediately and propagate the error to the caller.
-// The original cause is preserved and can be accessed via errors.Unwrap
-// or errors.As.
+// When this error is returned (directly or wrapped) from an AttemptFunc,
+// the retry mechanism stops immediately and returns it to the caller without
+// retrying. A Retrier also wraps an attempt error in UnretryableError when
+// its IsRetryableFunc reports that the error is not retryable.
+//
+// The original cause is preserved and can be accessed via errors.Unwrap,
+// errors.Is, or errors.As.
 type UnretryableError struct {
 	err error
 }
 
-func newUnretryableError(err error) error {
+// NewUnretryableError marks err as non-retryable. It returns nil if err is nil
+// and leaves an already marked error unchanged.
+func NewUnretryableError(err error) error {
 	if err == nil {
 		return nil
+	}
+	if IsUnretryable(err) {
+		return err
 	}
 	return &UnretryableError{err: err}
 }

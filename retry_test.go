@@ -3,6 +3,7 @@ package retry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -230,6 +231,57 @@ func TestRetrier_Do_NegativeMaxAttempts(t *testing.T) {
 	assert.ErrorIs(t, err, ErrExhausted)
 	assert.Equal(t, 1, calls)
 	assert.Empty(t, backoff.attempts())
+}
+
+func TestRetrier_Do_UnretryableErrorFromAttempt(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "direct",
+			err:  NewUnretryableError(errAlwaysFail),
+		},
+		{
+			name: "wrapped",
+			err:  fmt.Errorf("outer: %w", NewUnretryableError(errAlwaysFail)),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			err := New(
+				WithMaxAttempts(5),
+				WithBackoff(&countingBackoff{}),
+			).Do(context.Background(), func(int) error {
+				calls++
+				return tt.err
+			})
+
+			require.Error(t, err)
+			assert.Equal(t, tt.err, err)
+			assert.Equal(t, 1, calls)
+			assert.True(t, IsUnretryable(err))
+			assert.ErrorIs(t, err, errAlwaysFail)
+
+			var target *UnretryableError
+			assert.ErrorAs(t, err, &target)
+		})
+	}
+}
+
+func TestNewUnretryableError(t *testing.T) {
+	assert.NoError(t, NewUnretryableError(nil))
+
+	marked := NewUnretryableError(errCustom)
+	require.Error(t, marked)
+	assert.True(t, IsUnretryable(marked))
+	assert.ErrorIs(t, marked, errCustom)
+	assert.EqualError(t, marked, "unretryable error: custom error")
+
+	wrapped := fmt.Errorf("context: %w", marked)
+	assert.Equal(t, wrapped, NewUnretryableError(wrapped))
 }
 
 func TestRetrier_Do_ContextCanceledDuringBackoff(t *testing.T) {
