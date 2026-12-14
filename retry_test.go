@@ -248,3 +248,66 @@ func TestRetrier_Do_ContextCanceledDuringBackoff(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, calls)
 }
+
+func TestNoRetry(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		calls := 0
+		err := NoRetry().Do(context.Background(), func(attempt int) error {
+			assert.Equal(t, 0, attempt)
+			calls++
+			return nil
+		})
+
+		require.NoError(t, err)
+		assert.Equal(t, 1, calls)
+	})
+
+	t.Run("returns attempt error unchanged", func(t *testing.T) {
+		calls := 0
+		err := NoRetry().Do(context.Background(), func(int) error {
+			calls++
+			return errAlwaysFail
+		})
+
+		assert.ErrorIs(t, err, errAlwaysFail)
+		assert.False(t, IsUnretryable(err))
+		assert.Equal(t, 1, calls)
+	})
+
+	t.Run("canceled context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		called := false
+		err := NoRetry().Do(ctx, func(int) error {
+			called = true
+			return nil
+		})
+
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.False(t, called)
+	})
+}
+
+func TestOptions_InvalidValues(t *testing.T) {
+	t.Run("nil option is ignored", func(t *testing.T) {
+		r := New(nil, WithMaxAttempts(2)).(*retrier)
+		assert.Equal(t, 2, r.maxAttempts)
+	})
+
+	t.Run("nil backoff keeps default", func(t *testing.T) {
+		r := New(WithBackoff(nil)).(*retrier)
+		require.NotNil(t, r.backoff)
+		_, ok := r.backoff.(LinearBackoff)
+		assert.True(t, ok, "expected default LinearBackoff, got %T", r.backoff)
+	})
+
+	t.Run("nil retryable resets default", func(t *testing.T) {
+		r := New(
+			WithIsRetryableFunc(func(error) bool { return false }),
+			WithIsRetryableFunc(nil),
+		).(*retrier)
+		require.NotNil(t, r.isRetryable)
+		assert.True(t, r.isRetryable(errAlwaysFail))
+	})
+}

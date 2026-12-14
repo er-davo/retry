@@ -7,14 +7,19 @@ import (
 
 type noRetrier struct{}
 
-// Do executes the provided AttemptFunc once.
+// Do executes the provided AttemptFunc once unless the context is already done.
 func (n noRetrier) Do(ctx context.Context, f AttemptFunc) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return f(0)
 }
 
-// NoRetry returns a Retrier that executes the operation once.
+// NoRetry returns a Retrier that executes the operation once without retries
+// and returns the attempt error unchanged. It is useful as a no-op retrier in
+// mocks and tests.
 func NoRetry() Retrier {
-	return &noRetrier{}
+	return noRetrier{}
 }
 
 // RetryOption configures a Retrier.
@@ -55,12 +60,20 @@ func New(opts ...RetryOption) Retrier {
 	}
 
 	for _, opt := range opts {
-		opt(r)
+		if opt != nil {
+			opt(r)
+		}
 	}
 
 	// Negative values are invalid; treat them as a single attempt.
 	if r.maxAttempts < 0 {
 		r.maxAttempts = 1
+	}
+	if r.backoff == nil {
+		r.backoff = defaultBackoff()
+	}
+	if r.isRetryable == nil {
+		r.isRetryable = defaultIsRetryableFunc()
 	}
 
 	return r
@@ -137,17 +150,24 @@ func WithMaxAttempts(maxAttempts int) RetryOption {
 	}
 }
 
-// WithBackoff sets a custom backoff strategy.
+// WithBackoff sets a custom backoff strategy. A nil backoff is ignored.
 func WithBackoff(backoff Backoff) RetryOption {
 	return func(r *retrier) {
-		r.backoff = backoff
+		if backoff != nil {
+			r.backoff = backoff
+		}
 	}
 }
 
 // WithIsRetryableFunc sets a custom function to determine
-// whether an error should be retried.
+// whether an error should be retried. A nil function resets the default
+// behavior, which retries on any non-nil error.
 func WithIsRetryableFunc(isRetryable IsRetryableFunc) RetryOption {
 	return func(r *retrier) {
+		if isRetryable == nil {
+			r.isRetryable = defaultIsRetryableFunc()
+			return
+		}
 		r.isRetryable = isRetryable
 	}
 }
